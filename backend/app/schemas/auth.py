@@ -1,35 +1,27 @@
-import uuid
-from datetime import datetime
+from typing import Literal
+from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, EmailStr, Field
-
-
-class UserCreate(BaseModel):
-    email: EmailStr
-    username: str = Field(min_length=3, max_length=100)
-    password: str = Field(min_length=8, max_length=128)
+from pydantic import BaseModel, EmailStr, Field
 
 
-class UserRead(BaseModel):
-    model_config = ConfigDict(from_attributes=True)
-
-    id: uuid.UUID
-    email: EmailStr
+class RegisterRequest(BaseModel):
     username: str
-    created_at: datetime
+    email: EmailStr
+    password: str = Field(min_length=12, max_length=128)
 
 
-class Token(BaseModel):
+class LoginRequest(BaseModel):
+    email: EmailStr
+    password: str
+
+
+class TokenResponse(BaseModel):
     access_token: str
-    # Opaque token the client sends to /auth/refresh when the access token expires
-    # or a request failed because the network dropped.
-    refresh_token: str
-    token_type: str = "bearer"
+    token_type: Literal["bearer"] = "bearer"
+    expires_in: int
 
 
-class RefreshRequest(BaseModel):
-    refresh_token: str
-
-
-class TokenPayload(BaseModel):
-    sub: str
+class UserResponse(BaseModel):
+    id: UUID
+    username: str
+    email: EmailStr

@@ -1,29 +1,15 @@
-from collections.abc import AsyncGenerator
-
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
-from sqlmodel import SQLModel
+from sqlmodel import Session, create_engine
 
 from app.core.config import get_settings
 
 settings = get_settings()
 
-engine = create_async_engine(settings.database_url, echo=settings.debug)
-async_session_maker = async_sessionmaker(
-    engine, class_=AsyncSession, expire_on_commit=False
+engine = create_engine(
+    settings.database_url,
+    pool_pre_ping=True,
 )
 
 
-async def init_db() -> None:
-    """
-    Initialize the database schema by creating all tables defined in SQLModel metadata.
-    """
-    async with engine.begin() as conn:
-        await conn.run_sync(SQLModel.metadata.create_all)
-
-
-async def get_session() -> AsyncGenerator[AsyncSession, None]:
-    """
-    Dependency that provides an asynchronous database session.
-    """
-    async with async_session_maker() as session:
+def get_session():
+    with Session(engine) as session:
         yield session

@@ -1,194 +1,217 @@
-import uuid
-from datetime import UTC, datetime, timedelta
-from typing import Annotated
-
-from fastapi import APIRouter, Depends, HTTPException, status
-from fastapi.security import OAuth2PasswordRequestForm
-from sqlalchemy.exc import IntegrityError
-from sqlalchemy.ext.asyncio import AsyncSession
-from sqlmodel import select
-
-from app.api.v1.dependencies import CurrentUserDep, SessionDep
-from app.core.config import get_settings
-from app.core.connectivity import DB_CONNECTIVITY_ERRORS, database_unavailable
-from app.core.security import (
-    create_access_token,
-    generate_refresh_token,
-    hash_password,
-    hash_refresh_token,
-    verify_password,
+from fastapi import (
+    APIRouter,
+    Depends,
+    HTTPException,
+    Request,
+    Response,
 )
-from app.models.refresh_token import RefreshToken
-from app.models.user import User
-from app.schemas.auth import RefreshRequest, Token, UserCreate, UserRead
+from fastapi.responses import JSONResponse
+from sqlmodel import Session
 
-router = APIRouter(prefix="/auth", tags=["auth"])
+from app.api.v1.cookies import (
+    clear_refresh_cookie,
+    set_refresh_cookie,
+)
+from app.api.v1.dependencies import get_current_user
+from app.core.config import get_settings
+from app.core.database import get_session
+from app.models import User
+from app.schemas.auth import (
+    LoginRequest,
+    RegisterRequest,
+    TokenResponse,
+    UserResponse,
+)
+from app.services import auth_service
+from app.services.auth_service import (
+    EmailAlreadyRegistered,
+    InvalidCredentials,
+    InvalidRefreshSession,
+)
+
 settings = get_settings()
 
 
-def _as_utc(value: datetime) -> datetime:
-    # SQLite gives back naive datetimes. Treat those as UTC so expiry checks match
-    # the aware timestamps written by datetime.now(UTC).
-    if value.tzinfo is None:
-        return value.replace(tzinfo=UTC)
-    return value.astimezone(UTC)
+router = APIRouter(
+    prefix="/auth",
+    tags=["Authentication"],
+)
 
 
-async def _execute(session: AsyncSession, statement):
-    try:
-        return await session.execute(statement)
-    except DB_CONNECTIVITY_ERRORS as exc:
-        raise database_unavailable(exc) from exc
-
-
-async def _commit(session: AsyncSession) -> None:
-    try:
-        await session.commit()
-    except DB_CONNECTIVITY_ERRORS as exc:
-        await session.rollback()
-        raise database_unavailable(exc) from exc
-
-
-def _issue_token_pair(user_id: uuid.UUID) -> tuple[Token, RefreshToken]:
-    """Access JWT plus a new refresh row. The raw refresh token is not stored."""
-    raw_refresh = generate_refresh_token()
-    stored = RefreshToken(
-        user_id=user_id,
-        token_hash=hash_refresh_token(raw_refresh),
-        expires_at=datetime.now(UTC) + timedelta(days=settings.refresh_token_expire_days),
+def create_token_response(access_token: str):
+    return TokenResponse(
+        access_token=access_token,
+        expires_in=settings.access_token_expire_minutes * 60,
     )
-    token = Token(
-        access_token=create_access_token(str(user_id)),
-        refresh_token=raw_refresh,
-    )
-    return token, stored
 
 
-@router.post("/register", response_model=UserRead, status_code=status.HTTP_201_CREATED)
-async def register(data: UserCreate, session: SessionDep) -> User:
-    stmt = (
-        select(User.email, User.username)
-        .where((User.email == data.email) | (User.username == data.username))
-        .limit(1)
-    )
-    existing = (await _execute(session, stmt)).first()
+# --------------------------------------------------
+# Register
+# --------------------------------------------------
 
-    if existing is not None:
-        if existing.email == data.email:
-            raise HTTPException(status.HTTP_409_CONFLICT, "Email already registered")
-        raise HTTPException(status.HTTP_409_CONFLICT, "Username already registered")
 
-    user = User(
-        email=data.email,
-        username=data.username,
-        hashed_password=hash_password(data.password),
-    )
-    session.add(user)
+@router.post(
+    "/register",
+    response_model=UserResponse,
+    status_code=201,
+)
+def register(
+    data: RegisterRequest,
+    session: Session = Depends(get_session),
+):
+
     try:
-        await _commit(session)
-    except IntegrityError as exc:
-        await session.rollback()
-        msg = str(exc.orig).lower()
-        if "username" in msg:
-            raise HTTPException(status.HTTP_409_CONFLICT, "Username already registered")
-        if "email" in msg:
-            raise HTTPException(status.HTTP_409_CONFLICT, "Email already registered")
-        raise HTTPException(status.HTTP_409_CONFLICT, "User already exists")
-    try:
-        await session.refresh(user)
-    except DB_CONNECTIVITY_ERRORS as exc:
-        raise database_unavailable(exc) from exc
-    return user
-
-
-@router.post("/login", response_model=Token)
-async def login(
-    session: SessionDep,
-    form_data: Annotated[OAuth2PasswordRequestForm, Depends()],
-) -> Token:
-    result = await _execute(session, select(User).where(User.email == form_data.username))
-    user = result.scalar_one_or_none()
-    if user is None or not verify_password(form_data.password, user.hashed_password):
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Incorrect email or password",
-            headers={"WWW-Authenticate": "Bearer"},
+        user = auth_service.register_user(
+            session,
+            username=data.username,
+            email=str(data.email),
+            password=data.password,
         )
 
-    token, stored = _issue_token_pair(user.id)
-    session.add(stored)
-    await _commit(session)
-    return token
+    except EmailAlreadyRegistered:
+        raise HTTPException(
+            status_code=409,
+            detail="Email already registered",
+        )
+
+    return UserResponse(
+        id=user.id,
+        username=user.username,
+        email=user.email,
+    )
 
 
-@router.post("/refresh", response_model=Token)
-async def refresh(data: RefreshRequest, session: SessionDep) -> Token:
-    """Exchange a refresh token for a new pair.
+# --------------------------------------------------
+# Login
+# --------------------------------------------------
 
-    The presented token is revoked first (rotation). If the database drops
-    before the commit, the old token stays valid and the client can retry.
-    """
-    result = await _execute(
+
+@router.post(
+    "/login",
+    response_model=TokenResponse,
+)
+def login(
+    data: LoginRequest,
+    request: Request,
+    response: Response,
+    session: Session = Depends(get_session),
+):
+
+    try:
+        user = auth_service.authenticate_user(
+            session,
+            email=str(data.email),
+            password=data.password,
+        )
+
+    except InvalidCredentials:
+        raise HTTPException(
+            status_code=401,
+            detail="Invalid email or password",
+        )
+
+    access_token, refresh_token = auth_service.create_user_session(
         session,
-        select(RefreshToken).where(RefreshToken.token_hash == hash_refresh_token(data.refresh_token)),
+        user,
+        existing_refresh_token=request.cookies.get("refresh_token"),
     )
-    stored = result.scalar_one_or_none()
-    if stored is None:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid refresh token",
+
+    set_refresh_cookie(response, refresh_token)
+
+    return create_token_response(access_token)
+
+
+# --------------------------------------------------
+# Refresh
+# --------------------------------------------------
+
+
+@router.post(
+    "/refresh",
+    response_model=TokenResponse,
+)
+def refresh(
+    request: Request,
+    session: Session = Depends(get_session),
+):
+
+    refresh_token = request.cookies.get("refresh_token")
+
+    if not refresh_token:
+        response = JSONResponse(
+            status_code=401,
+            content={"detail": "Session expired"},
+            headers={"Cache-Control": "no-store"},
         )
 
-    if stored.revoked:
-        # A rotated token was presented again. Revoke the rest of this user's
-        # sessions so a token stolen during a flaky reconnect cannot be replayed.
-        family = await _execute(
-            session, select(RefreshToken).where(RefreshToken.user_id == stored.user_id)
-        )
-        for row in family.scalars().all():
-            row.revoked = True
-            session.add(row)
-        await _commit(session)
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Refresh token is no longer valid",
+        clear_refresh_cookie(response)
+
+        return response
+
+    try:
+        access_token, new_refresh_token = auth_service.rotate_refresh_session(
+            session,
+            refresh_token,
         )
 
-    if _as_utc(stored.expires_at) <= datetime.now(UTC):
-        stored.revoked = True
-        session.add(stored)
-        await _commit(session)
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Refresh token has expired",
+    except InvalidRefreshSession:
+        response = JSONResponse(
+            status_code=401,
+            content={"detail": "Session expired"},
+            headers={"Cache-Control": "no-store"},
         )
 
-    stored.revoked = True
-    session.add(stored)
-    token, replacement = _issue_token_pair(stored.user_id)
-    session.add(replacement)
-    await _commit(session)
-    return token
+        clear_refresh_cookie(response)
+
+        return response
+
+    response = JSONResponse(
+        content=create_token_response(access_token).model_dump(),
+        headers={"Cache-Control": "no-store"},
+    )
+
+    set_refresh_cookie(response, new_refresh_token)
+
+    return response
 
 
-@router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)
-async def logout(data: RefreshRequest, session: SessionDep) -> None:
-    """Revoke one refresh token. Unknown tokens still return 204 so a retry after
-    a dropped response does not look like a failure.
-    """
-    result = await _execute(
+# --------------------------------------------------
+# Logout
+# --------------------------------------------------
+
+
+@router.post("/logout", status_code=204)
+def logout(
+    request: Request,
+    session: Session = Depends(get_session),
+):
+
+    auth_service.revoke_user_session(
         session,
-        select(RefreshToken).where(RefreshToken.token_hash == hash_refresh_token(data.refresh_token)),
+        request.cookies.get("refresh_token"),
     )
-    stored = result.scalar_one_or_none()
-    if stored is None or stored.revoked:
-        return
 
-    stored.revoked = True
-    session.add(stored)
-    await _commit(session)
+    response = Response(status_code=204)
+
+    clear_refresh_cookie(response)
+
+    return response
 
 
-@router.get("/me", response_model=UserRead)
-async def me(current_user: CurrentUserDep) -> User:
-    return current_user
+# --------------------------------------------------
+# Current user
+# --------------------------------------------------
+
+
+@router.get(
+    "/me",
+    response_model=UserResponse,
+)
+def get_me(
+    user: User = Depends(get_current_user),
+):
+    return UserResponse(
+        id=user.id,
+        username=user.username,
+        email=user.email,
+    )
