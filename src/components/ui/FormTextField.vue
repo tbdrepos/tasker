@@ -9,7 +9,7 @@ withDefaults(
     label: string
     modelValue: string
     icon: Component
-    type?: 'text' | 'email'
+    type?: 'text' | 'email' | 'password'
     autocomplete?: string
     error?: string
   }>(),
@@ -53,12 +53,7 @@ const emit = defineEmits<{
       />
     </div>
 
-    <p
-      v-if="error"
-      :id="`${id}-error`"
-      class="px-1 text-xs text-rose-300"
-      role="alert"
-    >
+    <p v-if="error" :id="`${id}-error`" class="px-1 text-xs text-rose-300" role="alert">
       {{ error }}
     </p>
   </div>

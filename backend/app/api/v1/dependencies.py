@@ -6,6 +6,7 @@ from fastapi.security import OAuth2PasswordBearer
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import select
 
+from app.core.connectivity import DB_CONNECTIVITY_ERRORS, database_unavailable
 from app.core.database import get_session
 from app.core.security import decode_access_token
 from app.models.user import User
@@ -34,7 +35,11 @@ async def get_current_user(session: SessionDep, token: TokenDep) -> User:
             headers={"WWW-Authenticate": "Bearer"},
         ) from exc
 
-    result = await session.execute(select(User).where(User.id == parsed_id))
+    try:
+        result = await session.execute(select(User).where(User.id == parsed_id))
+    except DB_CONNECTIVITY_ERRORS as exc:
+        # The bearer token already decoded. A down database is not a bad credential.
+        raise database_unavailable(exc) from exc
     user = result.scalar_one_or_none()
     if user is None:
         raise HTTPException(

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { CircleCheckBig, Star, UserGroup } from '@lucide/vue'
+import { Badge } from '@/components/ui/badge'
 
 const statsItems = [
   {
@@ -31,14 +32,16 @@ const statsItems = [
     <div
       class="w-full lg:w-3xl flex flex-col items-center text-center lg:text-start lg:items-start justify-center gap-8"
     >
-      <small class="rounded-full border border-primary bg-muted px-3.5 py-1.5 text-md w-fit"
-        >About Tasker</small
+      <Badge
+        variant="outline"
+        class="rounded-full border-secondary-foreground/20 bg-secondary px-3.5 py-1.5 font-normal text-secondary-foreground/80"
       >
+        About Tasker
+      </Badge>
       <div class="flex flex-col items-center lg:items-start gap-1">
         <h1 class="text-4xl sm:text-5xl font-bold">
           About
-          <span
-            class="bg-linear-to-r from-primary to-accent-foreground bg-clip-text text-transparent"
+          <span class="bg-linear-to-r from-primary to-violet-600 bg-clip-text text-transparent"
             >Us</span
           >
         </h1>

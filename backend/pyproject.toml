@@ -8,6 +8,13 @@ dependencies = [
     "fastapi[standard]>=0.139.2",
     "ollama>=0.6.3",
     "openai>=2.52.0",
+    "psycopg[binary]>=3.3.9",
+    "pwdlib[argon2]>=0.4.2",
+    "pydantic[email]>=2.13.4",
+    "pyjwt>=2.15.1",
+    "python-multipart>=0.0.32",
+    "sqlmodel>=0.0.50",
+    "uvicorn>=0.51.0",
 ]
 
 [dependency-groups]

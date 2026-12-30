@@ -21,7 +21,14 @@ class UserRead(BaseModel):
 
 class Token(BaseModel):
     access_token: str
+    # Opaque token the client sends to /auth/refresh when the access token expires
+    # or a request failed because the network dropped.
+    refresh_token: str
     token_type: str = "bearer"
+
+
+class RefreshRequest(BaseModel):
+    refresh_token: str
 
 
 class TokenPayload(BaseModel):

@@ -45,8 +45,12 @@ const menuOpen = ref(false)
 
     <!-- Desktop Actions -->
     <div class="hidden md:flex items-center gap-3 lg:gap-4">
-      <Button variant="outline">Sign In</Button>
-      <Button variant="default">Get Started</Button>
+      <RouterLink to="/login">
+        <Button variant="outline">Sign In</Button>
+      </RouterLink>
+      <RouterLink to="/register">
+        <Button variant="default">Get Started</Button>
+      </RouterLink>
     </div>
 
     <!-- Mobile Hamburger Button -->
@@ -99,8 +103,12 @@ const menuOpen = ref(false)
         </ul>
       </nav>
       <div class="flex flex-col gap-2">
-        <Button variant="outline" class="w-full" @click="menuOpen = false">Sign In</Button>
-        <Button variant="default" class="w-full" @click="menuOpen = false">Get Started</Button>
+        <RouterLink to="/login">
+          <Button variant="outline" class="w-full">Sign In</Button>
+        </RouterLink>
+        <RouterLink to="/register">
+          <Button variant="default" class="w-full">Get Started</Button>
+        </RouterLink>
       </div>
     </div>
   </header>

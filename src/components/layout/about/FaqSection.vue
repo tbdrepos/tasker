@@ -5,6 +5,7 @@ import {
   AccordionItem,
   AccordionTrigger,
 } from '@/components/ui/accordion'
+import Badge from '@/components/ui/badge/Badge.vue'
 
 const accordionItems = [
   {
@@ -29,9 +30,12 @@ const accordionItems = [
 
 <template>
   <div class="flex flex-col w-full mt-8 lg:m-8 gap-2">
-    <small class="rounded-full border border-primary bg-muted px-3.5 py-1.5 text-md w-fit mb-2"
-      >FAQ
-    </small>
+    <Badge
+      variant="outline"
+      class="rounded-full border-secondary-foreground/20 bg-secondary px-3.5 py-1.5 font-normal text-secondary-foreground/80"
+    >
+      FAQ
+    </Badge>
     <h2 class="text-4xl font-bold">
       Frequently Asked
       <strong class="bg-linear-to-r from-primary to-accent-foreground bg-clip-text text-transparent"

@@ -13,7 +13,7 @@ import {
 } from '@/components/ui/select'
 import { Spinner } from '@/components/ui/spinner'
 import { Textarea } from '@/components/ui/textarea'
-import ContactTextField from '@/components/ui/ContactTextField.vue'
+import ContactTextField from '@/components/ui/FormTextField.vue'
 import TaskerLogo from '@/components/shared/AppLogo.vue'
 import type { ContactFieldErrors, ContactFieldKey, ContactFormData } from '@/types/contact.types'
 
